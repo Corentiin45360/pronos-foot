@@ -100,18 +100,28 @@ function matchTab(){const{teams,h,sum}=D;let o="";
  return o+card("Face-à-face",h2h.map(e=>line(new Date(e.gameDate).toLocaleDateString("fr-FR"),`${teams[0].abbreviation} ${e.score||""} (${e.atVs} ${e.opponent?.abbreviation||""})`)).join("")||"<p>Indisponible.</p>")}
 
 const three=a=>`<div class="three">${a.map(([v,l])=>`<div><b>${esc(v)}</b><span class="mut">${esc(l)}</span></div>`).join("")}</div>`;
+const COMPS=[...Object.keys(L),..."ned.1 bel.1 sco.1 sui.1 aut.1 gre.1 den.1 nor.1 swe.1 cze.1 pol.1 cro.1 eng.fa eng.league_cup esp.copa_del_rey ita.coppa_italia ger.dfb_pokal fra.coupe_de_france por.taca.portugal ned.cup ksa.kings.cup uefa.champions_qual uefa.europa_qual uefa.europa.conf_qual".split(" ")];
+const played=x=>x.starter===true||x.subbedIn===true||x.subbedIn?.didSub===true||+(x.stats?.find(s=>s.name=="appearances")?.value||0)>0;
+async function seasonGames(m,team){
+ const d=new Date(m.date),year=d.getFullYear()-(d.getMonth()<6?1:0)-(S.past?1:0),from=new Date(year,6,1),to=S.past?new Date(year+1,6,1):d;
+ const res=await Promise.allSettled(COMPS.map(async k=>((await get(`${k}/teams/${team.id}/schedule?season=${year}`)).events||[]).map(e=>({k,e}))));
+ const seen={};res.flatMap(r=>r.value||[]).forEach(x=>{const t=new Date(x.e.date);if((x.e.competitions[0].status||x.e.status)?.type?.completed&&t>=from&&t<to)seen[x.e.id]=x});
+ return Promise.all(Object.values(seen).sort((a,b)=>b.e.date.localeCompare(a.e.date)).map(async({k,e})=>({opp:e.competitions[0].competitors.find(c=>c.team.id!=team.id)?.team.id,s:await get(k+"/summary?event="+e.id).catch(()=>null)})))}
+function loadSeason(){const d=D,m=S.m;if(d.loading)return;d.loading=true;
+ Promise.all(d.teams.map(t=>seasonGames(m,t))).then(r=>{d.season=r.map(g=>g.filter(x=>x.s));d.missed=r.flat().filter(x=>!x.s).length;if(D===d)draw()})}
 const rosterOf=(sum,t)=>sum.rosters?.find(x=>x.team.id==t.id)?.roster||[];
 function head(a,t,pos,badge,pct){return `<div class="ph"><div class="face">${a.headshot?.href?`<img alt="" src="${esc(a.headshot.href)}">`:esc(a.displayName.split(" ").map(w=>w[0]).join("").slice(0,2))}<img class="club" alt="" src="${esc(t.logo||t.logos?.[0]?.href)}"></div><div><b>${esc(a.displayName)}</b><div class="mut">${a.flag?.alt?esc(a.flag.alt)+" · ":""}${esc(t.displayName)}</div><span class="tag">${esc(badge)}</span></div>${pos?`<span class="tag pos">${esc(pos)}</span>`:""}${pct==null?"":`<span class="ring" style="--p:${pct}">${pct}%</span>`}</div>`}
-function players(key){const{teams,h,sum}=D,P={},goal=key=="totalGoals";
- h.forEach((games,i)=>games.forEach((g,idx)=>rosterOf(g.s,teams[i]).forEach(x=>{if(!x.starter&&!x.subbedIn)return;const id=x.athlete.id;
+function players(key){if(!D.season){loadSeason();return "<p>Chargement de toute la saison…</p>"}
+ const{teams,sum}=D,h=D.season,P={},goal=key=="totalGoals";
+ h.forEach((games,i)=>games.forEach(g=>rosterOf(g.s,teams[i]).forEach(x=>{if(!played(x))return;const id=x.athlete.id;
   const p=P[id]||(P[id]={a:x.athlete,i,pos:x.position?.abbreviation,mj:0,st:0,tot:0,hit:0,rn:0,rh:0,vn:0,vh:0,h1:0,h2:0});
   const v=+(x.stats?.find(s=>s.name==key)?.value||0);p.mj++;if(x.starter)p.st++;p.tot+=v;if(v)p.hit++;
-  if(idx<10){p.rn++;if(v)p.rh++}if(g.opp==teams[1-i].id){p.vn++;if(v)p.vh++}
+  if(p.rn<10){p.rn++;if(v)p.rh++}if(g.opp==teams[1-i].id){p.vn++;if(v)p.vh++}
   if(goal)(g.s.keyEvents||[]).forEach(e=>{if(e.scoringPlay&&!/own/i.test(e.type?.text)&&e.participants?.[0]?.athlete?.id==id)p[e.period?.number==1?"h1":"h2"]++})})));
  const list=Object.values(P).filter(p=>p.tot).sort((a,b)=>b.hit/b.mj-a.hit/a.mj).slice(0,8);
- return `<h3>${goal?"Buteurs":"Passeurs"} probables</h3>`+(list.map(p=>{const t=teams[p.i],pct=Math.round(100*p.hit/p.mj),n=Math.round(pct/20),
+ return `<h3>${goal?"Buteurs":"Passeurs"} probables</h3><p class="mut">Toutes compétitions trouvées : ${h[0].length} matchs (${esc(teams[0].abbreviation)}), ${h[1].length} (${esc(teams[1].abbreviation)}).${D.missed?" "+D.missed+" non chargés.":""}</p>`+(list.map(p=>{const t=teams[p.i],pct=Math.round(100*p.hit/p.mj),n=Math.round(pct/20),
   sure=rosterOf(sum,t).some(x=>x.starter&&x.athlete.id==p.a.id);
-  return `<section class="pc">${head(p.a,t,p.pos,sure?"Titulaire confirmé":"Titulaire "+Math.round(100*p.st/p.mj)+" %",pct)}
+  return `<section class="pc">${head(p.a,t,p.pos,sure?"Titulaire confirmé":"Titulaire "+p.st+" fois sur "+p.mj,pct)}
   ${three([[p.tot+" / "+p.mj,goal?"Buts / matchs":"Passes / matchs"],[p.rh+" / "+p.rn,"Forme récente"],[p.vn?p.vh+" / "+p.vn:"—","Contre "+teams[1-p.i].abbreviation]])}
   <div class="box"><div class="fav">${pct>=50?"Très favorable":pct>=30?"Favorable":"Peu favorable"}</div><div class="bars">${[0,1,2,3,4].map(k=>`<i class="${k<n?"f":""}"></i>`).join("")}</div></div>
   ${goal?`<details open><summary>Détail de l’analyse</summary><div class="halves"><div>1re mi-temps<b>${p.h1}</b></div><div>2e mi-temps<b>${p.h2}</b></div></div></details>`:""}</section>`}).join("")||card("Joueurs","<p>Pas de données joueurs pour ces matchs.</p>"))}
@@ -129,7 +139,7 @@ function draw(){let o;
   if(!list)o+="<p>Chargement des matchs…</p>";
   else{if(list.failed)o+=`<p>${list.failed} compétition(s) non chargée(s). Touchez la date pour réessayer.</p>`;
    o+=list.map((m,i)=>{const[h,a]=sides(m);return`${i&&list[i-1].k==m.k?"":`<h3 style="margin:18px 0 4px">${L[m.k]}</h3>`}<button class="match" data-i="${i}"><span>${logo(h.team)}<br>${esc(h.team.displayName)}</span><b>${new Date(m.date).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}</b><span>${logo(a.team)}<br>${esc(a.team.displayName)}</span></button>`}).join("")||"<p>Aucun match trouvé ce jour.</p>"}}
- else{o=`<button data-back="1">‹ Matchs</button><h1>${sides(S.m).map(x=>esc(x.team.displayName)).join(" – ")}</h1>`+chips([["Match","Match"],["Buteurs","Buteurs"],["Passeurs","Passeurs"],["Penalty","Penalty"],["Arbitre","Arbitre"]],"tab")+chips([[5,"5"],[10,"10"],[15,"15"],[0,"Saison"]],"n")+`<button class="${S.past?"on":""}" data-past="1">Saison passée</button>`;
+ else{o=`<button data-back="1">‹ Matchs</button><h1>${sides(S.m).map(x=>esc(x.team.displayName)).join(" – ")}</h1>`+chips([["Match","Match"],["Buteurs","Buteurs"],["Passeurs","Passeurs"],["Penalty","Penalty"],["Arbitre","Arbitre"]],"tab")+(/eurs$/.test(S.tab)?"":chips([[5,"5"],[10,"10"],[15,"15"],[0,"Saison"]],"n"))+`<button class="${S.past?"on":""}" data-past="1">Saison passée</button>`;
   o+=!D?"<p>Analyse des matchs en cours…</p>":D.error?`<p>Chargement impossible (${esc(D.error)}). Touchez un filtre pour réessayer.</p>`:({Match:matchTab,Buteurs:()=>players("totalGoals"),Passeurs:()=>players("goalAssists"),Penalty:penalty,Arbitre:referee})[S.tab]()}
  app.innerHTML=o+"<p class='mut'>Source : ESPN (accès non officiel). Estimations sans garantie. 18+, les paris comportent un risque de perte.</p>"}
 app.onclick=e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
